@@ -197,12 +197,6 @@ function fetchWACamps() {
 
 // ── Notes (stored in Firebase, shared helper for trails + camps) ──
 
-function escapeHtml(v) {
-    return String(v).replace(/[&<>"']/g, function(c) {
-        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
-    });
-}
-
 function trailKeyToFirebaseKey(fileKey) {
     return fileKey.replace(/[.#$\/\[\]]/g, '_');
 }
@@ -308,7 +302,7 @@ function openNotesForm(key, name, color, notesDiv, cache, renderFn, simple) {
     form.querySelector('#cn-cancel').addEventListener('click', function() { overlay.remove(); });
     overlay.addEventListener('click', function(ev) { if (ev.target === overlay) overlay.remove(); });
 
-    form.querySelector('#cn-save').addEventListener('click', function() {
+    form.querySelector('#cn-save').addEventListener('click', function() { requireOwner(function() {
         const blurb = form.querySelector('#cn-blurb').value.trim();
         const notes = blurb ? { blurb: blurb } : null;
         const ref = db.ref((key.startsWith('camp_') ? 'campNotes/' : 'trailNotes/') + key);
@@ -318,5 +312,5 @@ function openNotesForm(key, name, color, notesDiv, cache, renderFn, simple) {
             renderFn(notes);
             overlay.remove();
         }).catch(function(err) { alert('Could not save notes: ' + err.message); });
-    });
+    }); });
 }

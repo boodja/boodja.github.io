@@ -50,7 +50,80 @@ const firebaseConfig = {
     appId: "1:913649223248:web:882cd7fd4ca09e0f2a7355"
 };
 const firebaseApp = firebase.initializeApp(firebaseConfig);
+// auth first, so the database connection picks up the signed-in user
+const auth = (typeof firebase.auth === 'function') ? firebase.auth() : null;
 const db = firebase.database();
+
+// ── Owner sign-in: only the owner's account can save, edit or delete ──
+function requireOwner(action) {
+    if (!auth) {
+        alert('Sign-in is not loaded. Add the Firebase auth script to map.html.');
+        return;
+    }
+    if (auth.currentUser) { action(); return; }
+    showOwnerLogin(action);
+}
+
+function showOwnerLogin(onSuccess) {
+    const overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.4);z-index:5000;display:flex;align-items:center;justify-content:center;';
+
+    const form = document.createElement('div');
+    form.style.cssText = 'background:white;border-radius:16px;padding:20px;width:300px;max-width:calc(100vw - 32px);box-shadow:0 8px 32px rgba(0,0,0,0.25);';
+
+    const title = document.createElement('h3');
+    title.textContent = 'Sign in to save';
+    title.style.cssText = 'margin:0 0 12px;font-size:16px;';
+
+    const fieldStyle = 'width:100%;margin-bottom:10px;padding:9px 11px;border-radius:8px;border:1.5px solid #e8e8e8;font-size:14px;box-sizing:border-box;';
+    const email = document.createElement('input');
+    email.type = 'email';
+    email.placeholder = 'Email';
+    email.autocomplete = 'username';
+    email.style.cssText = fieldStyle;
+    const pass = document.createElement('input');
+    pass.type = 'password';
+    pass.placeholder = 'Password';
+    pass.autocomplete = 'current-password';
+    pass.style.cssText = fieldStyle;
+
+    const msg = document.createElement('div');
+    msg.style.cssText = 'color:#cc3333;font-size:13px;margin-bottom:8px;min-height:16px;';
+
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:8px;';
+    const signInBtn = document.createElement('button');
+    signInBtn.textContent = 'Sign in';
+    signInBtn.style.cssText = 'flex:1;padding:11px;border-radius:10px;border:none;background:#1a6dd8;color:white;font-weight:600;cursor:pointer;';
+    const cancelBtn = document.createElement('button');
+    cancelBtn.textContent = 'Cancel';
+    cancelBtn.style.cssText = 'flex:1;padding:11px;border-radius:10px;border:none;background:#f0f0f0;color:#444;font-weight:600;cursor:pointer;';
+    row.append(signInBtn, cancelBtn);
+
+    form.append(title, email, pass, msg, row);
+    overlay.appendChild(form);
+    document.body.appendChild(overlay);
+
+    function submit() {
+        msg.textContent = '';
+        auth.signInWithEmailAndPassword(email.value.trim(), pass.value)
+            .then(function() { overlay.remove(); onSuccess(); })
+            .catch(function(err) { msg.textContent = 'Sign in failed: ' + err.message; });
+    }
+    signInBtn.addEventListener('click', submit);
+    pass.addEventListener('keydown', function(ev) { if (ev.key === 'Enter') submit(); });
+    cancelBtn.addEventListener('click', function() { overlay.remove(); });
+    email.focus();
+}
+
+// ── Safe text helpers (pin text comes from the database, so never trust it as HTML) ──
+function escapeHtml(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function(c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+}
+function safeUrl(u) { return /^https?:\/\//i.test(u || '') ? u : ''; }
+function safePhoto(u) { return /^(data:image\/(jpeg|png|webp);base64,|https:\/\/)/i.test(u || '') ? u : ''; }
 const pinsRef = db.ref('pins');
 
 let savedPins = [];
@@ -73,7 +146,10 @@ function saveToStorage() {
         if (!pin.id) pin.id = 'pin_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
         pinsObj[pin.id] = pin;
     });
-    pinsRef.set(pinsObj);
+    pinsRef.set(pinsObj).catch(function(err) {
+        console.error('Pin save failed:', err);
+        alert('Could not save pins: ' + err.message);
+    });
 }
 // Custom icons comma on all except last default emojis which are image based
 function makeIcon(type) {
@@ -112,17 +188,22 @@ function makeNavButton(lat, lng) {
 
 function makePopup(p, index) {
     const t = pinTypes[p.type] || pinTypes['point'];
-    return '<b>' + t.icon + ' ' + p.name + '</b><br>' +
+    const lat = parseFloat(p.lat);
+    const lng = parseFloat(p.lng);
+    const stars = Math.max(0, Math.min(5, parseInt(p.stars, 10) || 0));
+    const url = safeUrl(p.url);
+    const photo = safePhoto(p.photo);
+    return '<b>' + t.icon + ' ' + escapeHtml(p.name) + '</b><br>' +
         '<small>' + t.label + '</small><br><br>' +
-        p.note + '<br><br>' +
-        '⭐'.repeat(p.stars) + '<br>' +
-        '<small>' + p.lat + ', ' + p.lng + '</small><br><br>' +
-        (p.url ? '<a href="' + p.url + '" target="_blank">🔗 More info</a><br><br>' : '') +
-        (p.photo ? '<img src="' + p.photo + '" style="width:100%;border-radius:8px;margin-bottom:8px;"><br>' : '') +
+        escapeHtml(p.note).replace(/\n/g, '<br>') + '<br><br>' +
+        '⭐'.repeat(stars) + '<br>' +
+        '<small>' + lat + ', ' + lng + '</small><br><br>' +
+        (url ? '<a href="' + escapeHtml(url) + '" target="_blank" rel="noopener">🔗 More info</a><br><br>' : '') +
+        (photo ? '<img src="' + escapeHtml(photo) + '" style="width:100%;border-radius:8px;margin-bottom:8px;"><br>' : '') +
         '<button onclick="speakPin(' + index + ')" style="padding:8px 14px;border-radius:10px;border:none;background:#333;color:#f2f2f2;font-size:13px;font-weight:600;cursor:pointer;margin-right:4px;">Read</button>' +
         '<button onclick="editPin(' + index + ')" style="padding:8px 14px;border-radius:10px;border:none;background:rgba(214,114,20,0.85);color:white;font-size:13px;font-weight:600;cursor:pointer;margin-right:4px;">Edit</button>' +
         '<button onclick="deletePin(' + index + ')" style="padding:8px 14px;border-radius:10px;border:none;background:#f0f0f0;color:#444;font-size:13px;font-weight:600;cursor:pointer;">Remove</button>' +
-        '<br>' + makeNavButton(p.lat, p.lng);
+        '<br>' + makeNavButton(lat, lng);
 }
 
 function speakPin(index) {
@@ -254,12 +335,18 @@ function editPin(index) {
 }
 
 function deletePin(index) {
-    savedPins.splice(index, 1);
-    saveToStorage();
-    renderAllPins();
+    requireOwner(function() {
+        savedPins.splice(index, 1);
+        saveToStorage();
+        renderAllPins();
+    });
 }
 
 function savePin() {
+    requireOwner(doSavePin);
+}
+
+function doSavePin() {
     const index = parseInt(document.getElementById('edit-index').value);
     const pin = {
         lat: index === -1 ? pendingLat : savedPins[index].lat,
